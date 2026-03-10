@@ -1,0 +1,12 @@
+[project]
+name = "canyouhearanoutage"
+version = "0.1.0"
+description = "Sonification of microservice RED metrics for ambient anomaly detection"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "requests",
+    "websockets",
+    "aiohttp",
+]
