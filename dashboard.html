@@ -1,0 +1,1431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Can You Hear An Outage? — Live Dashboard</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #0a0a0a; color: #d0d0d0;
+      font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
+      display: flex; flex-direction: column;
+      min-height: 100vh; padding: 1rem 1.5rem; gap: 0.8rem;
+    }
+
+    /* --- Header --- */
+    .header {
+      display: flex; justify-content: space-between; align-items: center;
+      border-bottom: 1px solid #1a1a1a; padding-bottom: 0.6rem;
+    }
+    .header h1 { font-size: 1rem; font-weight: 400; letter-spacing: 0.06em; }
+    .conn-status {
+      display: flex; align-items: center; gap: 0.5rem; font-size: 0.7rem; opacity: 0.6;
+    }
+    .conn-dot {
+      width: 8px; height: 8px; border-radius: 50%; background: #444;
+      transition: background 0.3s;
+    }
+    .conn-dot.connected { background: #4a4; }
+    .conn-dot.error { background: #a44; }
+
+    /* --- Top controls row --- */
+    .top-controls {
+      display: flex; gap: 1rem; align-items: center; flex-wrap: wrap;
+    }
+
+    /* Mode selector */
+    .mode-bar { display: flex; gap: 0.3rem; }
+    .mode-bar button {
+      padding: 0.4rem 0.8rem; font-size: 0.7rem; font-family: inherit;
+      background: #141414; color: #888; border: 1px solid #222; cursor: pointer;
+      transition: all 0.15s;
+    }
+    .mode-bar button:hover { border-color: #555; color: #bbb; }
+    .mode-bar button.active { border-color: #666; color: #ddd; background: #1e1e1e; }
+
+    /* Playback controls */
+    .playback-controls {
+      display: flex; align-items: center; gap: 0.5rem; font-size: 0.7rem;
+    }
+    .playback-controls button {
+      padding: 0.35rem 0.7rem; font-size: 0.7rem; font-family: inherit;
+      background: #181818; color: #aaa; border: 1px solid #2a2a2a; cursor: pointer;
+    }
+    .playback-controls button:hover { border-color: #555; }
+    .speed-select {
+      font-family: inherit; font-size: 0.7rem; padding: 0.3rem;
+      background: #141414; color: #aaa; border: 1px solid #2a2a2a; cursor: pointer;
+    }
+    .time-display { opacity: 0.5; min-width: 90px; }
+
+    /* --- Main layout: mixer + dashboard side by side --- */
+    .main-area {
+      display: flex; gap: 1rem; flex: 1; min-height: 0;
+    }
+
+    /* --- Mixer panel (left) --- */
+    .mixer {
+      width: 280px; flex-shrink: 0; display: flex; flex-direction: column; gap: 0.6rem;
+      border: 1px solid #1a1a1a; padding: 0.7rem; background: #0c0c0c;
+      overflow-y: auto;
+    }
+    .mixer h2 { font-size: 0.7rem; font-weight: 400; opacity: 0.4; text-transform: uppercase; letter-spacing: 0.1em; }
+
+    /* Global controls */
+    .global-controls { display: flex; flex-direction: column; gap: 0.5rem; }
+    .ctrl-row {
+      display: flex; align-items: center; gap: 0.4rem; font-size: 0.65rem;
+    }
+    .ctrl-row label { min-width: 70px; opacity: 0.5; }
+    .ctrl-row input[type="range"] {
+      flex: 1; accent-color: #555; height: 3px; cursor: pointer;
+    }
+    .ctrl-row .val { min-width: 28px; text-align: right; opacity: 0.4; font-size: 0.6rem; }
+
+    /* Per-service channel strip */
+    .channel-strips { display: flex; flex-direction: column; gap: 0.3rem; }
+    .channel {
+      display: flex; align-items: center; gap: 0.3rem; font-size: 0.6rem;
+      padding: 0.2rem 0.3rem; background: #111; border: 1px solid #181818;
+    }
+    .channel:hover { border-color: #2a2a2a; }
+    .channel .ch-name {
+      min-width: 60px; max-width: 60px; overflow: hidden; text-overflow: ellipsis;
+      white-space: nowrap; opacity: 0.5;
+    }
+    .channel .ch-btns { display: flex; gap: 0.2rem; }
+    .channel .ch-btns button {
+      font-size: 0.55rem; padding: 0.15rem 0.35rem; font-family: inherit;
+      background: #181818; color: #666; border: 1px solid #222; cursor: pointer;
+      min-width: 0;
+    }
+    .channel .ch-btns button.active { color: #eee; }
+    .channel .ch-btns button.mute-btn.active { background: #442222; border-color: #663333; }
+    .channel .ch-btns button.solo-btn.active { background: #224422; border-color: #336633; }
+    .channel input[type="range"] { flex: 1; accent-color: #444; height: 2px; cursor: pointer; }
+    .channel .ch-pan { font-size: 0.5rem; opacity: 0.3; min-width: 24px; text-align: right; }
+    .channel .ch-meter {
+      width: 4px; height: 16px; background: #1a1a1a; position: relative; flex-shrink: 0;
+    }
+    .channel .ch-meter .ch-meter-fill {
+      position: absolute; bottom: 0; left: 0; right: 0; background: #3a5a3a;
+      transition: height 0.15s;
+    }
+
+    /* --- Dashboard panel (right) --- */
+    .dashboard {
+      flex: 1; display: flex; flex-direction: column; gap: 0.6rem;
+      min-width: 0;
+    }
+
+    /* Grafana embed */
+    .grafana-wrap {
+      flex: 1; display: flex; flex-direction: column; gap: 0.3rem;
+      min-height: 300px;
+    }
+    .grafana-bar {
+      display: flex; align-items: center; gap: 0.5rem; font-size: 0.6rem;
+    }
+    .grafana-bar label { opacity: 0.4; }
+    .grafana-bar input[type="text"] {
+      flex: 1; font-family: inherit; font-size: 0.6rem; padding: 0.3rem 0.5rem;
+      background: #141414; color: #aaa; border: 1px solid #2a2a2a; outline: none;
+    }
+    .grafana-bar input[type="text"]:focus { border-color: #555; }
+    .grafana-bar button {
+      font-family: inherit; font-size: 0.6rem; padding: 0.3rem 0.6rem;
+      background: #181818; color: #aaa; border: 1px solid #2a2a2a; cursor: pointer;
+    }
+    .grafana-bar button:hover { border-color: #555; }
+    .grafana-frame {
+      flex: 1; border: 1px solid #1a1a1a; background: #0e0e0e;
+    }
+    .grafana-frame iframe {
+      width: 100%; height: 100%; border: none;
+    }
+    .grafana-placeholder {
+      display: flex; align-items: center; justify-content: center;
+      width: 100%; height: 100%; opacity: 0.3; font-size: 0.7rem;
+    }
+
+    /* Feature flag banner */
+    .flag-banner {
+      padding: 0.4rem 0.8rem; font-size: 0.65rem;
+      border: 1px solid #222; background: #0e0e0e; color: #888;
+      display: flex; align-items: center; gap: 0.5rem;
+    }
+    .flag-banner .flag-label { opacity: 0.5; }
+    .flag-banner .flag-list { color: #ff8888; }
+    .flag-banner .flag-none { color: #6a6; }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-track { background: #0a0a0a; }
+    ::-webkit-scrollbar-thumb { background: #222; }
+
+    /* --- Histogram visualization --- */
+    .histogram-panel {
+      display: flex; flex-direction: column; gap: 0.3rem;
+      min-height: 0; flex-shrink: 0;
+    }
+    .histogram-panel h2 {
+      font-size: 0.7rem; font-weight: 400; opacity: 0.4;
+      text-transform: uppercase; letter-spacing: 0.1em;
+    }
+    .histogram-canvas-wrap {
+      position: relative; min-height: 160px; height: 160px;
+      border: 1px solid #1a1a1a; background: #0c0c0c;
+    }
+    .histogram-canvas-wrap canvas {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    }
+
+    /* --- Spectrogram --- */
+    .spectrogram-panel {
+      display: flex; flex-direction: column; gap: 0.3rem;
+      flex: 1; min-height: 0;
+    }
+    .spectrogram-header {
+      display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;
+    }
+    .spectrogram-header h2 {
+      font-size: 0.7rem; font-weight: 400; opacity: 0.4;
+      text-transform: uppercase; letter-spacing: 0.1em;
+    }
+    .svc-tabs {
+      display: flex; gap: 0.2rem; flex-wrap: wrap;
+    }
+    .svc-tabs button {
+      padding: 0.2rem 0.5rem; font-size: 0.6rem; font-family: inherit;
+      background: #141414; color: #666; border: 1px solid #222; cursor: pointer;
+      transition: all 0.12s;
+    }
+    .svc-tabs button:hover { border-color: #444; color: #aaa; }
+    .svc-tabs button.active { border-color: #5a8a5a; color: #aea; background: #1a2a1a; }
+    .resume-live-btn {
+      padding: 0.2rem 0.6rem; font-size: 0.6rem; font-family: inherit;
+      background: #2a1a1a; color: #e88; border: 1px solid #533; cursor: pointer;
+      display: none;
+    }
+    .resume-live-btn:hover { background: #3a2222; border-color: #744; }
+    #replayAll {
+      display: inline-block;
+      background: #1a1a2a; color: #8ae; border-color: #335;
+    }
+    #replayAll:hover { background: #222238; border-color: #447; }
+    #replayAll.playing { background: #2a1a2a; color: #e8a; border-color: #543; }
+    .scrub-time {
+      font-size: 0.6rem; opacity: 0.5; margin-left: auto;
+    }
+    .spectrogram-canvas-wrap {
+      flex: 1; position: relative; min-height: 180px;
+      border: 1px solid #1a1a1a; background: #0c0c0c;
+      cursor: crosshair;
+    }
+    .spectrogram-canvas-wrap canvas {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    }
+    .spectro-tooltip {
+      position: absolute; pointer-events: none; display: none;
+      background: rgba(10,10,10,0.92); border: 1px solid #444;
+      padding: 0.35rem 0.5rem; font-size: 0.6rem; color: #ddd;
+      white-space: pre; line-height: 1.5; z-index: 10;
+      max-width: 220px;
+    }
+  </style>
+</head>
+<body>
+  <!-- Header -->
+  <div class="header">
+    <h1>Can You Hear An Outage?</h1>
+    <div class="conn-status">
+      <div class="conn-dot" id="connDot"></div>
+      <span id="connLabel">Disconnected</span>
+    </div>
+  </div>
+
+  <!-- Top controls -->
+  <div class="top-controls">
+    <div class="mode-bar" id="modeBar"></div>
+    <div class="playback-controls">
+      <button id="btnPlay">Play</button>
+      <button id="btnStop">Stop</button>
+      <select class="speed-select" id="speedSelect">
+        <option value="1">1x</option>
+        <option value="2">2x</option>
+        <option value="5" selected>5x</option>
+        <option value="10">10x</option>
+      </select>
+      <span class="time-display" id="timeDisplay">--:-- / --:--</span>
+    </div>
+  </div>
+
+  <!-- Feature flag banner -->
+  <div class="flag-banner" id="flagBanner">
+    <span class="flag-label">Feature flags:</span>
+    <span class="flag-none" id="flagStatus">waiting for data...</span>
+  </div>
+
+  <!-- Main area -->
+  <div class="main-area">
+    <!-- Mixer -->
+    <div class="mixer">
+      <h2>Mixer</h2>
+      <div class="global-controls">
+        <div class="ctrl-row">
+          <label>Volume</label>
+          <input type="range" id="masterVol" min="0" max="100" value="70">
+          <span class="val" id="masterVolVal">70%</span>
+        </div>
+        <div class="ctrl-row">
+          <label>Smoothing</label>
+          <input type="range" id="smoothing" min="50" max="2000" value="300">
+          <span class="val" id="smoothingVal">0.3s</span>
+        </div>
+      </div>
+      <h2 style="margin-top:0.4rem">Channels</h2>
+      <div class="channel-strips" id="channelStrips"></div>
+    </div>
+
+    <div class="dashboard">
+      <!-- Live histogram visualization -->
+      <div class="histogram-panel">
+        <h2>Latency Distribution</h2>
+        <div class="histogram-canvas-wrap" id="histWrap">
+          <canvas id="histCanvas"></canvas>
+        </div>
+      </div>
+
+      <!-- Spectrogram with time scrubbing -->
+      <div class="spectrogram-panel">
+        <div class="spectrogram-header">
+          <h2>Spectrogram</h2>
+          <div class="svc-tabs" id="svcTabs"></div>
+          <button class="resume-live-btn" id="replayAll">Replay All</button>
+          <button class="resume-live-btn" id="resumeLive">Resume Live</button>
+          <span class="scrub-time" id="scrubTime"></span>
+        </div>
+        <div class="spectrogram-canvas-wrap" id="spectroWrap">
+          <canvas id="spectroCanvas"></canvas>
+          <div class="spectro-tooltip" id="spectroTooltip"></div>
+        </div>
+      </div>
+
+      <!-- Grafana embed (below) -->
+      <div class="grafana-wrap" style="flex: 0; min-height: 0;">
+        <div class="grafana-bar">
+          <label>Grafana:</label>
+          <input type="text" id="grafanaUrl" placeholder="Paste Grafana dashboard URL...">
+          <button id="grafanaLoad">Load</button>
+        </div>
+        <div class="grafana-frame" id="grafanaFrame" style="height: 0; overflow: hidden; transition: height 0.3s;">
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script src="audio-engine.js"></script>
+<script>
+// ═══════════════════════════════════════════════════════════════════════════
+// 1. WEBSOCKET CLIENT
+// ═══════════════════════════════════════════════════════════════════════════
+
+class WSClient {
+  constructor(url) {
+    this.url = url;
+    this.ws = null;
+    this.onInit = null;    // callback(initMsg)
+    this.onMetrics = null; // callback(metricsMsg)
+    this.onEnd = null;     // callback()
+    this.onStatus = null;  // callback(status: 'connected'|'disconnected'|'error')
+    this._reconnectDelay = 1000;
+  }
+
+  connect() {
+    if (this.ws && this.ws.readyState <= 1) return;
+    try {
+      this.ws = new WebSocket(this.url);
+    } catch {
+      if (this.onStatus) this.onStatus('error');
+      this._scheduleReconnect();
+      return;
+    }
+    this.ws.onopen = () => {
+      this._reconnectDelay = 1000;
+      if (this.onStatus) this.onStatus('connected');
+    };
+    this.ws.onmessage = (evt) => {
+      let msg;
+      try { msg = JSON.parse(evt.data); } catch { return; }
+      if (msg.type === 'init' && this.onInit) this.onInit(msg);
+      else if (msg.type === 'metrics' && this.onMetrics) this.onMetrics(msg);
+      else if (msg.type === 'end' && this.onEnd) this.onEnd();
+    };
+    this.ws.onclose = () => {
+      if (this.onStatus) this.onStatus('disconnected');
+      this._scheduleReconnect();
+    };
+    this.ws.onerror = () => {
+      if (this.onStatus) this.onStatus('error');
+    };
+  }
+
+  sendCommand(cmd) {
+    if (this.ws && this.ws.readyState === 1) {
+      this.ws.send(JSON.stringify(cmd));
+    }
+  }
+
+  _scheduleReconnect() {
+    setTimeout(() => this.connect(), this._reconnectDelay);
+    this._reconnectDelay = Math.min(this._reconnectDelay * 1.5, 10000);
+  }
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 2. GRAFANA EMBED
+// ═══════════════════════════════════════════════════════════════════════════
+
+function loadGrafana(url) {
+  if (!url) return;
+  const frame = document.getElementById('grafanaFrame');
+
+  let embedUrl = url;
+  if (!embedUrl.includes('kiosk')) {
+    embedUrl += (embedUrl.includes('?') ? '&' : '?') + 'kiosk';
+  }
+
+  let iframe = frame.querySelector('iframe');
+  if (!iframe) {
+    iframe = document.createElement('iframe');
+    iframe.style.cssText = 'width:100%;height:100%;border:none;';
+    frame.appendChild(iframe);
+  }
+  iframe.src = embedUrl;
+  frame.style.height = '300px';
+
+  document.getElementById('grafanaUrl').value = url;
+}
+
+// Wire up Grafana URL input
+document.getElementById('grafanaLoad').onclick = () => {
+  loadGrafana(document.getElementById('grafanaUrl').value.trim());
+};
+document.getElementById('grafanaUrl').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') loadGrafana(e.target.value.trim());
+});
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// HISTOGRAM VISUALIZATION
+// ═══════════════════════════════════════════════════════════════════════════
+
+let latestHistograms = {};  // svc -> { boundaries, rates }
+let latestP95 = {};         // svc -> p95_raw (ms)
+
+// Synthesize a histogram from a scalar p95 value (for replay mode)
+function scalarToHistogram(p95_ms) {
+  const boundaries = [5, 10, 25, 50, 75, 100, 250, 500, 750, 1000, 2500, 5000, 7500, 10000];
+  const rates = new Array(boundaries.length + 1).fill(0);
+  let idx = boundaries.length;
+  for (let i = 0; i < boundaries.length; i++) {
+    if (p95_ms <= boundaries[i]) { idx = i; break; }
+  }
+  rates[idx] = 1.0;
+  if (idx > 0) rates[idx - 1] = 0.3;
+  if (idx < rates.length - 1) rates[idx + 1] = 0.15;
+  return { boundaries, rates };
+}
+
+// Color stops: fast (blue) -> mid (green/yellow) -> slow (red)
+function bucketColor(t, alpha) {
+  // t: 0=fast, 1=slow
+  let r, g, b;
+  if (t < 0.5) {
+    const u = t * 2;
+    r = Math.round(40 + u * 80);
+    g = Math.round(140 + u * 60);
+    b = Math.round(200 - u * 80);
+  } else {
+    const u = (t - 0.5) * 2;
+    r = Math.round(120 + u * 120);
+    g = Math.round(200 - u * 150);
+    b = Math.round(120 - u * 80);
+  }
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function formatMs(ms) {
+  if (ms == null || isNaN(ms)) return '?';
+  if (ms >= 10000) return (ms / 1000).toFixed(1) + 's';
+  if (ms >= 1000) return (ms / 1000).toFixed(2) + 's';
+  if (ms >= 1) return Math.round(ms) + 'ms';
+  return ms.toFixed(1) + 'ms';
+}
+
+function drawHistograms() {
+  const canvas = document.getElementById('histCanvas');
+  const wrap = document.getElementById('histWrap');
+  if (!canvas || !wrap || services.length === 0) return;
+
+  const dpr = window.devicePixelRatio || 1;
+  const rect = wrap.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return;
+
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+
+  const w = rect.width;
+  const h = rect.height;
+  const labelW = 80;
+  const p95W = 60;         // space for p95 annotation on right
+  const headerH = 16;      // bucket label row at top
+  const barArea = w - labelW - p95W;
+  const rowH = Math.max(Math.floor((h - headerH) / services.length), 14);
+
+  ctx.clearRect(0, 0, w, h);
+
+  // --- Header: bucket boundary labels ---
+  const sampleHist = Object.values(latestHistograms)[0];
+  if (sampleHist && sampleHist.boundaries && sampleHist.boundaries.length > 0) {
+    const bucketCount = sampleHist.boundaries.length + 1;
+    const bw = barArea / bucketCount;
+    ctx.fillStyle = '#555';
+    ctx.font = '8px monospace';
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'center';
+    // Show a few boundary labels (not all — too crowded)
+    const labels = sampleHist.boundaries;
+    const step = Math.max(1, Math.floor(labels.length / 6));
+    for (let i = 0; i < labels.length; i += step) {
+      const x = labelW + (i + 1) * bw;  // boundary between bucket i and i+1
+      ctx.fillText(formatMs(labels[i]), x, 2);
+      // Tick mark
+      ctx.strokeStyle = '#2a2a2a';
+      ctx.beginPath();
+      ctx.moveTo(x, headerH - 2);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+    // Edge labels
+    ctx.textAlign = 'left';
+    ctx.fillText('fast', labelW + 2, 2);
+    ctx.textAlign = 'right';
+    ctx.fillText('slow', labelW + barArea - 2, 2);
+    ctx.textAlign = 'left';
+  }
+
+  // --- Compute global max for cross-service comparison ---
+  let globalMax = 0;
+  for (const svc of services) {
+    const hist = latestHistograms[svc];
+    if (hist && hist.rates) {
+      for (const r of hist.rates) {
+        if (r > globalMax) globalMax = r;
+      }
+    }
+  }
+  if (globalMax === 0) globalMax = 1;
+
+  // --- Per-service rows ---
+  for (let s = 0; s < services.length; s++) {
+    const svc = services[s];
+    const y = headerH + s * rowH;
+    const hist = latestHistograms[svc];
+    const p95 = latestP95[svc];
+
+    // Row background (subtle alternation)
+    if (s % 2 === 0) {
+      ctx.fillStyle = 'rgba(255,255,255,0.02)';
+      ctx.fillRect(0, y, w, rowH);
+    }
+
+    // Service label + data source tag
+    const isLive = hist && hist._source === 'live';
+    ctx.fillStyle = '#888';
+    ctx.font = '10px monospace';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    const shortName = svc.length > 11 ? svc.slice(0, 10) + '\u2026' : svc;
+    ctx.fillText(shortName, 4, y + rowH / 2 - 5);
+    // Source tag below name
+    ctx.font = '7px monospace';
+    ctx.fillStyle = isLive ? '#4a4' : '#664';
+    ctx.fillText(isLive ? 'LIVE' : 'est.', 4, y + rowH / 2 + 6);
+
+    // P95 annotation (right side)
+    if (p95 != null) {
+      const p95Str = formatMs(p95);
+      const isHigh = p95 > 1000;
+      ctx.fillStyle = isHigh ? '#e86' : '#666';
+      ctx.font = isHigh ? 'bold 9px monospace' : '9px monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(p95Str, w - 4, y + rowH / 2);
+      ctx.textAlign = 'left';
+    }
+
+    if (!hist || !hist.rates) continue;
+
+    const { rates } = hist;
+    const localMax = Math.max(...rates, 1e-9);
+    const bucketCount = rates.length;
+    const bw = barArea / bucketCount;
+
+    for (let i = 0; i < bucketCount; i++) {
+      if (rates[i] === 0) continue;
+      // Use local normalization for bar shape, global for brightness
+      const localFrac = rates[i] / localMax;
+      const globalFrac = rates[i] / globalMax;
+      const barH = Math.max(localFrac * (rowH - 3), 1);
+      const x = labelW + i * bw;
+      const t = i / Math.max(bucketCount - 1, 1);
+      // Brightness from global fraction — busier services glow brighter
+      const alpha = 0.2 + Math.min(globalFrac, 1) * 0.8;
+
+      ctx.fillStyle = bucketColor(t, alpha);
+      ctx.fillRect(
+        Math.round(x + 1),
+        Math.round(y + rowH - 1 - barH),
+        Math.max(Math.round(bw - 2), 2),
+        Math.round(barH)
+      );
+    }
+
+    // Row separator
+    ctx.strokeStyle = '#1a1a1a';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, y + rowH - 0.5);
+    ctx.lineTo(w, y + rowH - 0.5);
+    ctx.stroke();
+  }
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SPECTROGRAM — Time history + scrubbing
+// ═══════════════════════════════════════════════════════════════════════════
+
+class TimeHistory {
+  constructor(maxFrames = 300) {
+    this.maxFrames = maxFrames;
+    this.frames = [];  // { time: Date, histograms: { svc: {boundaries, rates} }, p95: { svc: ms } }
+  }
+
+  push(histograms, p95Values) {
+    this.frames.push({
+      time: new Date(),
+      histograms: structuredClone(histograms),
+      p95: { ...p95Values },
+    });
+    if (this.frames.length > this.maxFrames) {
+      this.frames.shift();
+    }
+  }
+
+  get length() { return this.frames.length; }
+
+  getFrame(index) {
+    return this.frames[Math.max(0, Math.min(index, this.frames.length - 1))];
+  }
+}
+
+const timeHistory = new TimeHistory(300);
+let spectroSelectedSvc = null;  // null = "All" (layered)
+let scrubTime = null;           // null = live, Date = scrubbed timestamp
+let scrubDragging = false;
+let scrubPlaybackIdx = -1;      // current frame being played back during catch-up
+let scrubPlaybackTimer = null;   // interval for stepping through frames
+
+// Spectrogram fire ramp: black -> ember -> orange -> yellow -> white
+// Hotter = more traffic in that bucket at that moment
+function spectroColor(intensity) {
+  const t = Math.max(0, Math.min(1, intensity));
+  let r, g, b;
+  if (t < 0.2) {
+    // black -> dark ember
+    const u = t / 0.2;
+    r = Math.round(u * 80); g = 0; b = 0;
+  } else if (t < 0.45) {
+    // dark ember -> red/orange
+    const u = (t - 0.2) / 0.25;
+    r = Math.round(80 + u * 175); g = Math.round(u * 60); b = 0;
+  } else if (t < 0.7) {
+    // red/orange -> orange/yellow
+    const u = (t - 0.45) / 0.25;
+    r = 255; g = Math.round(60 + u * 180); b = 0;
+  } else if (t < 0.9) {
+    // orange/yellow -> bright yellow
+    const u = (t - 0.7) / 0.2;
+    r = 255; g = Math.round(240 + u * 15); b = Math.round(u * 40);
+  } else {
+    // bright yellow -> white
+    const u = (t - 0.9) / 0.1;
+    r = 255; g = 255; b = Math.round(40 + u * 215);
+  }
+  return `rgb(${r},${g},${b})`;
+}
+
+function buildSvcTabs() {
+  const container = document.getElementById('svcTabs');
+  if (!container) return;
+  container.innerHTML = '';
+
+  // "All" button
+  const allBtn = document.createElement('button');
+  allBtn.textContent = 'All';
+  if (spectroSelectedSvc === null) allBtn.classList.add('active');
+  allBtn.onclick = () => {
+    spectroSelectedSvc = null;
+    buildSvcTabs();
+    drawSpectrogram();
+  };
+  container.appendChild(allBtn);
+
+  for (const svc of services) {
+    const btn = document.createElement('button');
+    btn.textContent = svc.replace('service', '').slice(0, 10);
+    btn.title = svc;
+    if (spectroSelectedSvc === svc) btn.classList.add('active');
+    btn.onclick = () => {
+      spectroSelectedSvc = svc;
+      buildSvcTabs();
+      drawSpectrogram();
+    };
+    container.appendChild(btn);
+  }
+}
+
+function drawSpectrogram() {
+  const canvas = document.getElementById('spectroCanvas');
+  const wrap = document.getElementById('spectroWrap');
+  if (!canvas || !wrap || timeHistory.length === 0) return;
+
+  const dpr = window.devicePixelRatio || 1;
+  const rect = wrap.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return;
+
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+
+  const w = rect.width;
+  const h = rect.height;
+  const yLabelW = 45;     // left: bucket labels
+  const xLabelH = 18;     // bottom: time labels
+  const plotW = w - yLabelW;
+  const plotH = h - xLabelH;
+
+  ctx.clearRect(0, 0, w, h);
+
+  // Determine bucket count from latest frame
+  const sampleFrame = timeHistory.getFrame(timeHistory.length - 1);
+  let bucketCount = 0;
+  let sampleBoundaries = null;
+  for (const svc of services) {
+    const hist = sampleFrame.histograms[svc];
+    if (hist && hist.rates && hist.rates.length > 0) {
+      bucketCount = hist.rates.length;
+      sampleBoundaries = hist.boundaries;
+      break;
+    }
+  }
+  if (bucketCount === 0) return;
+
+  const colW = Math.max(plotW / timeHistory.length, 1);
+  const rowH = plotH / bucketCount;
+
+  // Compute global max rate for normalization
+  let globalMax = 0;
+  for (let f = 0; f < timeHistory.length; f++) {
+    const frame = timeHistory.getFrame(f);
+    const rates = _getDisplayRates(frame, bucketCount);
+    for (let b = 0; b < bucketCount; b++) {
+      if (rates[b] > globalMax) globalMax = rates[b];
+    }
+  }
+  if (globalMax === 0) globalMax = 1;
+
+  // Draw columns (time slices)
+  for (let f = 0; f < timeHistory.length; f++) {
+    const frame = timeHistory.getFrame(f);
+    const rates = _getDisplayRates(frame, bucketCount);
+    const x = yLabelW + f * colW;
+
+    for (let b = 0; b < bucketCount; b++) {
+      const intensity = rates[b] / globalMax;
+      if (intensity < 0.005) continue;
+      // bucket 0 (fast) at bottom, last bucket (slow) at top
+      const y = plotH - (b + 1) * rowH;
+      ctx.fillStyle = spectroColor(intensity);
+      ctx.fillRect(Math.floor(x), Math.floor(y), Math.ceil(colW) + 1, Math.ceil(rowH) + 1);
+    }
+  }
+
+  // Playhead / scrub indicator
+  const scrubIdx = scrubTime ? _findFrameByTime(scrubTime) : -1;
+  if (scrubIdx >= 0 && scrubIdx < timeHistory.length) {
+    const px = yLabelW + scrubIdx * colW + colW / 2;
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, plotH);
+    ctx.stroke();
+    const frame = timeHistory.getFrame(scrubIdx);
+    document.getElementById('scrubTime').textContent =
+      frame.time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  } else {
+    document.getElementById('scrubTime').textContent = '';
+  }
+
+  // Y-axis: bucket boundary labels (fast at bottom, slow at top)
+  if (sampleBoundaries) {
+    ctx.fillStyle = '#555';
+    ctx.font = '8px monospace';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    const labelStep = Math.max(1, Math.floor(bucketCount / 8));
+    for (let b = 0; b < bucketCount; b += labelStep) {
+      // bucket 0 (fast) at bottom
+      const y = plotH - (b + 1) * rowH + rowH / 2;
+      let label;
+      if (b === 0) label = '<' + formatMs(sampleBoundaries[0]);
+      else if (b < sampleBoundaries.length) label = formatMs(sampleBoundaries[b]);
+      else label = '>' + formatMs(sampleBoundaries[sampleBoundaries.length - 1]);
+      ctx.fillText(label, yLabelW - 3, y);
+    }
+    // top = slow, bottom = fast
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#444';
+    ctx.fillText('slow', yLabelW - 3, 2);
+    ctx.textBaseline = 'bottom';
+    ctx.fillText('fast', yLabelW - 3, plotH - 2);
+  }
+
+  // X-axis: time labels
+  ctx.fillStyle = '#444';
+  ctx.font = '8px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  const timeLabelCount = Math.min(6, timeHistory.length);
+  const timeStep = Math.max(1, Math.floor(timeHistory.length / timeLabelCount));
+  for (let f = 0; f < timeHistory.length; f += timeStep) {
+    const frame = timeHistory.getFrame(f);
+    const x = yLabelW + f * colW + colW / 2;
+    const t = frame.time;
+    ctx.fillText(t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }), x, plotH + 3);
+  }
+
+  // Border around plot area
+  ctx.strokeStyle = '#1a1a1a';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(yLabelW, 0, plotW, plotH);
+}
+
+// Get the display rates for a frame, respecting service filter
+function _getDisplayRates(frame, bucketCount) {
+  const rates = new Array(bucketCount).fill(0);
+  const svcsToShow = spectroSelectedSvc ? [spectroSelectedSvc] : services;
+
+  for (const svc of svcsToShow) {
+    const hist = frame.histograms[svc];
+    if (!hist || !hist.rates) continue;
+    const totalRate = hist.rates.reduce((a, b) => a + b, 0);
+    if (totalRate === 0) continue;
+    for (let b = 0; b < Math.min(hist.rates.length, bucketCount); b++) {
+      // Normalize to fraction within this service, then layer
+      rates[b] += hist.rates[b] / totalRate;
+    }
+  }
+  return rates;
+}
+
+// Find nearest frame index for a given timestamp
+function _findFrameByTime(time) {
+  if (timeHistory.length === 0) return -1;
+  const t = time.getTime();
+  let best = 0, bestDist = Infinity;
+  for (let i = 0; i < timeHistory.length; i++) {
+    const d = Math.abs(timeHistory.getFrame(i).time.getTime() - t);
+    if (d < bestDist) { bestDist = d; best = i; }
+  }
+  return best;
+}
+
+// --- Scrub interaction: click to replay from that point, catching up to live ---
+
+// Feed a single historical frame to the audio engine
+function _playFrame(idx) {
+  const frame = timeHistory.getFrame(idx);
+  if (!frame || !frame.histograms) return;
+  const histMap = {};
+  const durationMap = {};
+  const svcsToPlay = spectroSelectedSvc ? [spectroSelectedSvc] : services;
+  for (const svc of svcsToPlay) {
+    if (frame.histograms[svc]) {
+      histMap[svc] = frame.histograms[svc];
+    } else if (frame.p95[svc] != null) {
+      durationMap[svc] = frame.p95[svc];
+    }
+  }
+  if (spectroSelectedSvc) {
+    for (const svc of services) {
+      engine.muteService(svc, svc !== spectroSelectedSvc);
+    }
+  }
+  if (Object.keys(histMap).length > 0) engine.updateHistogram(histMap);
+  if (Object.keys(durationMap).length > 0) engine.updateDuration(durationMap);
+}
+
+// Preview a frame during drag (no catch-up timer)
+function _scrubPreview(clientX) {
+  const wrap = document.getElementById('spectroWrap');
+  if (!wrap || timeHistory.length === 0) return;
+  const rect = wrap.getBoundingClientRect();
+  const yLabelW = 45;
+  const relX = clientX - rect.left - yLabelW;
+  const plotW = rect.width - yLabelW;
+  const fraction = Math.max(0, Math.min(1, relX / plotW));
+  const idx = Math.round(fraction * (timeHistory.length - 1));
+
+  // Stop any existing catch-up
+  if (scrubPlaybackTimer) { clearInterval(scrubPlaybackTimer); scrubPlaybackTimer = null; }
+
+  const frame = timeHistory.getFrame(idx);
+  scrubTime = frame.time;
+  scrubPlaybackIdx = idx;
+
+  document.getElementById('resumeLive').style.display = '';
+  _playFrame(idx);
+  drawSpectrogram();
+}
+
+// Start catch-up playback from current scrubPlaybackIdx
+function spectroStartCatchup() {
+  if (scrubPlaybackTimer) { clearInterval(scrubPlaybackTimer); scrubPlaybackTimer = null; }
+  if (scrubPlaybackIdx < 0 || scrubPlaybackIdx >= timeHistory.length) return;
+
+  const avgInterval = timeHistory.length > 1
+    ? (timeHistory.getFrame(timeHistory.length - 1).time - timeHistory.getFrame(0).time) / (timeHistory.length - 1)
+    : 3000;
+  const stepMs = Math.max(Math.min(avgInterval, 3000), 300);
+
+  scrubPlaybackTimer = setInterval(() => {
+    scrubPlaybackIdx++;
+    if (scrubPlaybackIdx >= timeHistory.length) {
+      resumeLive();
+      return;
+    }
+    const f = timeHistory.getFrame(scrubPlaybackIdx);
+    scrubTime = f.time;
+    _playFrame(scrubPlaybackIdx);
+    drawSpectrogram();
+  }, stepMs);
+}
+
+function resumeLive() {
+  scrubTime = null;
+  scrubPlaybackIdx = -1;
+  if (scrubPlaybackTimer) { clearInterval(scrubPlaybackTimer); scrubPlaybackTimer = null; }
+  document.getElementById('resumeLive').style.display = 'none';
+  document.getElementById('replayAll').classList.remove('playing');
+  document.getElementById('scrubTime').textContent = '';
+  // Restore mute state from channel strips
+  for (const svc of services) {
+    const muteBtn = document.querySelector(`#ch-${svc} .mute-btn`);
+    engine.muteService(svc, muteBtn ? muteBtn.classList.contains('active') : false);
+  }
+  drawSpectrogram();
+}
+
+// Wire up scrub mouse events (deferred until DOM ready)
+setTimeout(() => {
+  const wrap = document.getElementById('spectroWrap');
+  if (!wrap) return;
+
+  wrap.addEventListener('mousedown', (e) => {
+    scrubDragging = true;
+    if (engine.ctx && engine.ctx.state === 'suspended') engine.ctx.resume();
+    if (!isPlaying) { isPlaying = true; engine.start(); }
+    // While dragging, just preview the frame (no catch-up yet)
+    _scrubPreview(e.clientX);
+  });
+  wrap.addEventListener('mousemove', (e) => {
+    if (scrubDragging) { _scrubPreview(e.clientX); return; }
+    showSpectroTooltip(e);
+  });
+  wrap.addEventListener('mouseleave', () => {
+    document.getElementById('spectroTooltip').style.display = 'none';
+  });
+  document.addEventListener('mouseup', () => {
+    if (scrubDragging) {
+      scrubDragging = false;
+      // Start catch-up playback from where the drag ended
+      if (scrubPlaybackIdx >= 0) spectroStartCatchup();
+    }
+  });
+
+  document.getElementById('resumeLive').onclick = resumeLive;
+  document.getElementById('replayAll').onclick = replayAll;
+}, 0);
+
+function replayAll() {
+  if (timeHistory.length === 0) return;
+  // Stop any existing playback
+  if (scrubPlaybackTimer) { clearInterval(scrubPlaybackTimer); scrubPlaybackTimer = null; }
+
+  // Ensure audio is running
+  if (engine.ctx && engine.ctx.state === 'suspended') engine.ctx.resume();
+  if (!isPlaying) { isPlaying = true; engine.start(); }
+
+  scrubPlaybackIdx = 0;
+  const frame = timeHistory.getFrame(0);
+  scrubTime = frame.time;
+  _playFrame(0);
+
+  document.getElementById('resumeLive').style.display = '';
+  document.getElementById('replayAll').classList.add('playing');
+  drawSpectrogram();
+
+  // Rapid playback: 1 frame every 250ms
+  scrubPlaybackTimer = setInterval(() => {
+    scrubPlaybackIdx++;
+    if (scrubPlaybackIdx >= timeHistory.length) {
+      document.getElementById('replayAll').classList.remove('playing');
+      resumeLive();
+      return;
+    }
+    const f = timeHistory.getFrame(scrubPlaybackIdx);
+    scrubTime = f.time;
+    _playFrame(scrubPlaybackIdx);
+    drawSpectrogram();
+  }, 250);
+}
+
+function showSpectroTooltip(e) {
+  const wrap = document.getElementById('spectroWrap');
+  const tooltip = document.getElementById('spectroTooltip');
+  if (!wrap || !tooltip || timeHistory.length === 0) return;
+
+  const rect = wrap.getBoundingClientRect();
+  const yLabelW = 45;
+  const xLabelH = 18;
+  const plotW = rect.width - yLabelW;
+  const plotH = rect.height - xLabelH;
+
+  const relX = e.clientX - rect.left - yLabelW;
+  const relY = e.clientY - rect.top;
+
+  // Outside plot area?
+  if (relX < 0 || relX > plotW || relY < 0 || relY > plotH) {
+    tooltip.style.display = 'none';
+    return;
+  }
+
+  // Determine frame index
+  const colW = plotW / timeHistory.length;
+  const frameIdx = Math.min(Math.floor(relX / colW), timeHistory.length - 1);
+  const frame = timeHistory.getFrame(frameIdx);
+
+  // Determine bucket count from frame
+  let bucketCount = 0;
+  let sampleBoundaries = null;
+  const svcsToShow = spectroSelectedSvc ? [spectroSelectedSvc] : services;
+  for (const svc of svcsToShow) {
+    const hist = frame.histograms[svc];
+    if (hist && hist.rates && hist.rates.length > 0) {
+      bucketCount = hist.rates.length;
+      sampleBoundaries = hist.boundaries;
+      break;
+    }
+  }
+  if (bucketCount === 0) { tooltip.style.display = 'none'; return; }
+
+  const rowH = plotH / bucketCount;
+  // Y is flipped: fast at bottom, so bucket 0 = bottom
+  const bucketIdx = Math.min(Math.floor((plotH - relY) / rowH), bucketCount - 1);
+
+  // Bucket label
+  let bucketLabel;
+  if (bucketIdx === 0 && sampleBoundaries) {
+    bucketLabel = '< ' + formatMs(sampleBoundaries[0]);
+  } else if (sampleBoundaries && bucketIdx < sampleBoundaries.length) {
+    const lo = sampleBoundaries[bucketIdx - 1];
+    const hi = sampleBoundaries[bucketIdx];
+    bucketLabel = formatMs(lo) + ' - ' + formatMs(hi);
+  } else if (sampleBoundaries) {
+    bucketLabel = '> ' + formatMs(sampleBoundaries[sampleBoundaries.length - 1]);
+  } else {
+    bucketLabel = 'bucket ' + bucketIdx;
+  }
+
+  // Gather rates per service for this bucket
+  const rates = _getDisplayRates(frame, bucketCount);
+  const totalRate = rates.reduce((a, b) => a + b, 0);
+  const bucketRate = rates[bucketIdx];
+
+  // Time
+  const timeStr = frame.time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+  // Per-service breakdown for this bucket
+  let breakdown = '';
+  for (const svc of svcsToShow) {
+    const hist = frame.histograms[svc];
+    if (!hist || !hist.rates) continue;
+    const svcTotal = hist.rates.reduce((a, b) => a + b, 0);
+    if (svcTotal === 0) continue;
+    const val = hist.rates[bucketIdx] || 0;
+    if (val > 0.001) {
+      const pct = ((val / svcTotal) * 100).toFixed(1);
+      breakdown += '\n  ' + svc + ': ' + val.toFixed(2) + '/s (' + pct + '%)';
+    }
+  }
+
+  tooltip.textContent = timeStr + '  |  ' + bucketLabel
+    + '\nRate: ' + bucketRate.toFixed(3) + '/s'
+    + (breakdown ? '\n' + breakdown : '');
+  tooltip.style.display = '';
+
+  // Position tooltip near cursor, but keep inside wrap
+  let tx = e.clientX - rect.left + 12;
+  let ty = e.clientY - rect.top - 10;
+  if (tx + 200 > rect.width) tx = e.clientX - rect.left - 210;
+  if (ty < 0) ty = 4;
+  tooltip.style.left = tx + 'px';
+  tooltip.style.top = ty + 'px';
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 3. FEATURE FLAG DISPLAY
+// ═══════════════════════════════════════════════════════════════════════════
+
+function updateFlagBanner(activeFlags) {
+  const status = document.getElementById('flagStatus');
+  if (!activeFlags || activeFlags.length === 0) {
+    status.className = 'flag-none';
+    status.textContent = 'none active';
+  } else {
+    status.className = 'flag-list';
+    status.textContent = activeFlags.join(', ');
+  }
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 4. APP WIRING — AudioEngine integration
+// ═══════════════════════════════════════════════════════════════════════════
+
+const engine = new AudioEngine();
+let serverMode = 'replay';
+let metricDuration = 0;
+let isPlaying = false;
+let services = [];
+
+// Determine WebSocket URL from current page location
+const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+const wsUrl = `${wsProto}//${location.host}/ws`;
+const client = new WSClient(wsUrl);
+
+// --- Connection status ---
+client.onStatus = (status) => {
+  const dot = document.getElementById('connDot');
+  const label = document.getElementById('connLabel');
+  dot.className = 'conn-dot ' + (status === 'connected' ? 'connected' : status === 'error' ? 'error' : '');
+  label.textContent = status === 'connected' ? 'Connected' : status === 'error' ? 'Connection error' : 'Reconnecting...';
+};
+
+// --- Init handler ---
+client.onInit = (msg) => {
+  services = Array.isArray(msg.services) ? msg.services : Object.keys(msg.services);
+  serverMode = msg.mode || 'replay';
+  metricDuration = msg.duration || 0;
+
+  // Init audio engine with service names (engine computes positions & frequencies)
+  engine.init(services);
+
+  // Load Grafana dashboard if URL provided
+  if (msg.grafana_url) {
+    loadGrafana(msg.grafana_url);
+  }
+
+  // Build mode buttons from engine
+  buildModeBar();
+
+  // Build channel strips with cardinal direction labels
+  buildChannelStrips();
+
+  // Build spectrogram service tabs
+  buildSvcTabs();
+
+  // Show speed selector only in replay mode
+  document.getElementById('speedSelect').style.display = serverMode === 'replay' ? '' : 'none';
+};
+
+// --- Metrics handler ---
+client.onMetrics = (msg) => {
+  if (!isPlaying && !audioPaused) {
+    isPlaying = true;
+    engine.start();
+  }
+
+  // Feed audio engine (skip if scrubbing — scrub controls audio instead)
+  if (!scrubTime) {
+    const histMap = {};
+    const durationMap = {};
+
+    for (const [svc, data] of Object.entries(msg.services)) {
+      if (data.histogram) {
+        histMap[svc] = data.histogram;
+      } else {
+        if (data.p95_raw !== undefined && data.p95_raw !== null) {
+          durationMap[svc] = data.p95_raw;
+        } else {
+          durationMap[svc] = 100 + (data.p95_z || 0) * 50;
+        }
+      }
+    }
+
+    if (Object.keys(histMap).length > 0) {
+      engine.updateHistogram(histMap);
+    }
+    if (Object.keys(durationMap).length > 0) {
+      engine.updateDuration(durationMap);
+    }
+  }
+
+  // Update histogram visualization + p95 values
+  let liveCount = 0, synthCount = 0;
+  for (const [svc, data] of Object.entries(msg.services)) {
+    if (data.histogram && data.histogram.rates && data.histogram.rates.length > 0) {
+      latestHistograms[svc] = data.histogram;
+      latestHistograms[svc]._source = 'live';
+      liveCount++;
+    } else if (data.p95_raw !== undefined && data.p95_raw !== null) {
+      latestHistograms[svc] = scalarToHistogram(data.p95_raw);
+      latestHistograms[svc]._source = 'est';
+      synthCount++;
+    } else {
+      latestHistograms[svc] = scalarToHistogram(100 + (data.p95_z || 0) * 50);
+      latestHistograms[svc]._source = 'est';
+      synthCount++;
+    }
+    // Store p95 for display
+    if (data.p95_raw !== undefined && data.p95_raw !== null) {
+      latestP95[svc] = data.p95_raw;
+    } else if (data.p95_z !== undefined) {
+      latestP95[svc] = 100 + (data.p95_z || 0) * 50;
+    }
+  }
+  // Diagnostic: log data source on first frame
+  if (!window._histDiagDone) {
+    window._histDiagDone = true;
+    console.log(`[Histogram] ${liveCount} live, ${synthCount} estimated (from p95 scalar)`);
+    if (liveCount > 0) {
+      const sample = Object.entries(latestHistograms).find(([,h]) => h._source === 'live');
+      if (sample) console.log(`[Histogram] Sample live data for ${sample[0]}:`, JSON.stringify(sample[1]).slice(0, 200));
+    }
+    if (synthCount > 0 && liveCount === 0) {
+      console.log('[Histogram] No live histogram data from server. Running in replay mode or Prometheus histogram query failed.');
+    }
+  }
+  drawHistograms();
+
+  // Always push to spectrogram history and redraw (data scrolls even during scrub)
+  timeHistory.push(latestHistograms, latestP95);
+  drawSpectrogram();
+
+  // Update feature flag display
+  if (msg.active_flags !== undefined) {
+    updateFlagBanner(msg.active_flags);
+  }
+
+  // Update meters (still show all 3 metrics visually)
+  updateMeters(msg.services);
+
+  // Update time display
+  if (msg.playback) {
+    const elapsed = msg.playback.elapsed;
+    const duration = msg.playback.duration;
+    document.getElementById('timeDisplay').textContent =
+      formatTime(elapsed) + ' / ' + formatTime(duration);
+  }
+};
+
+// --- End handler ---
+client.onEnd = () => {
+  isPlaying = false;
+  engine.stop();
+  document.getElementById('timeDisplay').textContent = 'Done';
+};
+
+// --- UI builders ---
+function buildModeBar() {
+  const bar = document.getElementById('modeBar');
+  bar.innerHTML = '';
+  const modes = engine.getModes();
+  const currentMode = engine.getMode();
+  for (const [key, meta] of Object.entries(modes)) {
+    const btn = document.createElement('button');
+    btn.textContent = meta.label;
+    btn.title = meta.description;
+    if (key === currentMode) btn.classList.add('active');
+    btn.onclick = () => {
+      engine.setMode(key);
+      bar.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    };
+    bar.appendChild(btn);
+  }
+}
+
+function buildChannelStrips() {
+  const container = document.getElementById('channelStrips');
+  container.innerHTML = '';
+  const info = engine.getServiceInfo();
+  for (const [svc, layout] of Object.entries(info)) {
+    const ch = document.createElement('div');
+    ch.className = 'channel';
+    ch.id = 'ch-' + svc;
+
+    // Name
+    const name = document.createElement('span');
+    name.className = 'ch-name';
+    name.textContent = svc.replace('service', '');
+    name.title = svc;
+
+    // Mute/Solo
+    const btns = document.createElement('div');
+    btns.className = 'ch-btns';
+
+    const muteBtn = document.createElement('button');
+    muteBtn.className = 'mute-btn';
+    muteBtn.textContent = 'M';
+    muteBtn.title = 'Mute';
+    muteBtn.onclick = () => {
+      muteBtn.classList.toggle('active');
+      engine.muteService(svc, muteBtn.classList.contains('active'));
+    };
+
+    const soloBtn = document.createElement('button');
+    soloBtn.className = 'solo-btn';
+    soloBtn.textContent = 'S';
+    soloBtn.title = 'Solo';
+    soloBtn.onclick = () => {
+      soloBtn.classList.toggle('active');
+      engine.soloService(svc, soloBtn.classList.contains('active'));
+    };
+
+    btns.appendChild(muteBtn);
+    btns.appendChild(soloBtn);
+
+    // Volume slider
+    const vol = document.createElement('input');
+    vol.type = 'range';
+    vol.min = 0; vol.max = 100; vol.value = 100;
+    vol.oninput = () => engine.setServiceVolume(svc, vol.value / 100);
+
+    // Cardinal direction label
+    const dirLabel = document.createElement('span');
+    dirLabel.className = 'ch-pan';
+    dirLabel.textContent = layout.label;
+    dirLabel.title = Math.round(layout.angle) + '\u00B0';
+
+    // Meter
+    const meter = document.createElement('div');
+    meter.className = 'ch-meter';
+    const meterFill = document.createElement('div');
+    meterFill.className = 'ch-meter-fill';
+    meterFill.style.height = '0%';
+    meter.appendChild(meterFill);
+
+    ch.appendChild(name);
+    ch.appendChild(btns);
+    ch.appendChild(vol);
+    ch.appendChild(dirLabel);
+    ch.appendChild(meter);
+    container.appendChild(ch);
+  }
+}
+
+function updateMeters(data) {
+  for (const [svc, z] of Object.entries(data)) {
+    const ch = document.getElementById('ch-' + svc);
+    if (!ch) continue;
+    const fill = ch.querySelector('.ch-meter-fill');
+    if (!fill) continue;
+    const maxZ = Math.max(Math.abs(z.rate_z || 0), Math.abs(z.error_z || 0), Math.abs(z.p95_z || 0));
+    const pct = Math.min(maxZ / 3 * 100, 100);
+    fill.style.height = pct + '%';
+    fill.style.background = maxZ > 2 ? '#aa3333' : maxZ > 1 ? '#aa8833' : '#3a5a3a';
+  }
+}
+
+function formatTime(seconds) {
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return m + ':' + String(s).padStart(2, '0');
+}
+
+// --- Global control wiring ---
+document.getElementById('masterVol').oninput = function() {
+  engine.setMasterVolume(this.value / 100);
+  document.getElementById('masterVolVal').textContent = this.value + '%';
+};
+
+document.getElementById('smoothing').oninput = function() {
+  const v = this.value / 1000;
+  engine.setSmoothing(v);
+  document.getElementById('smoothingVal').textContent = v.toFixed(1) + 's';
+};
+
+// --- Playback controls ---
+let audioPaused = false;  // user-initiated mute (distinct from isPlaying)
+
+document.getElementById('btnPlay').onclick = () => {
+  // Resume AudioContext on user gesture (browser autoplay policy)
+  if (engine.ctx && engine.ctx.state === 'suspended') {
+    engine.ctx.resume();
+  }
+  audioPaused = false;
+  if (!isPlaying) {
+    isPlaying = true;
+    engine.start();
+  }
+  if (serverMode === 'replay') {
+    const speed = parseFloat(document.getElementById('speedSelect').value);
+    client.sendCommand({ command: 'start', speed });
+  }
+};
+
+document.getElementById('btnStop').onclick = () => {
+  audioPaused = true;
+  engine.stop();
+  isPlaying = false;
+};
+
+// --- Resize handler ---
+window.addEventListener('resize', () => { drawHistograms(); drawSpectrogram(); });
+
+// --- Unlock AudioContext on any user interaction (browser autoplay policy) ---
+function unlockAudio() {
+  if (engine.ctx && engine.ctx.state === 'suspended') {
+    engine.ctx.resume();
+  }
+}
+document.addEventListener('click', unlockAudio, { once: false });
+document.addEventListener('keydown', unlockAudio, { once: false });
+
+// --- Start connection ---
+client.connect();
+</script>
+</body>
+</html>
