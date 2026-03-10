@@ -17,11 +17,15 @@ uv sync
 
 ### 1. Run the OTel Demo
 
-Start the [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo):
+Clone the [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo)
+and apply the included patch to reduce metric intervals from 60s to 5s
+(needed for real-time sonification) and enable Grafana iframe embedding:
 
 ```bash
 git clone https://github.com/open-telemetry/opentelemetry-demo
 cd opentelemetry-demo
+git checkout 2b76725                      # tested base commit
+git apply ../opentelemetry-demo.patch     # 5s intervals + Grafana embedding + flagd port
 docker compose up
 ```
 
